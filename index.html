@@ -285,6 +285,17 @@ kbd{font-family:inherit;font-size:11px;border:1px solid var(--border);border-bot
 .vtag{font-size:12px;font-weight:700;white-space:nowrap;flex:none;align-self:center}
 .wb-actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 14px}
 .sec-title{font-size:15px;font-weight:700;margin:20px 0 10px;display:flex;align-items:center;gap:8px}
+.bank-filter{padding:14px 16px;margin-bottom:12px}
+.filters-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.field{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--text-2);min-width:0;white-space:nowrap}
+select.ctl,input.ctl{font:inherit;font-size:13.5px;color:var(--text);background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:0 10px;height:36px;outline:none;max-width:100%}
+input.ctl{width:100%}
+input.ctl::placeholder{color:var(--text-3)}
+select.ctl:focus,input.ctl:focus{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent-soft)}
+.search-wrap{flex:1 1 200px;min-width:180px;display:flex}
+.bank-count{font-size:12.5px;color:var(--text-2);margin-top:10px}
+.bank-count b{color:var(--text);font-variant-numeric:tabular-nums}
+.pager{display:flex;align-items:center;justify-content:center;gap:14px;margin:16px 0 4px;font-size:13px;color:var(--text-2);font-variant-numeric:tabular-nums}
 .empty{text-align:center;padding:56px 20px;color:var(--text-2)}
 .empty-ic{width:56px;height:56px;border-radius:50%;background:var(--accent-soft);color:var(--accent-strong);display:grid;place-items:center;margin:0 auto 14px;font-size:24px;font-weight:800}
 .empty b{display:block;color:var(--text);font-size:15.5px;margin-bottom:4px}
@@ -409,7 +420,10 @@ var S = {
   ses:null,
   reviewFilter:'all',
   palOpen:false,
-  wbFrom:'home'
+  wbFrom:'home',
+  bank:null,
+  bankFrom:'home',
+  mresTab:'all'
 };
 
 /* ---------- helpers ---------- */
@@ -495,8 +509,8 @@ function renderHome(app){
       themeBtn+
     '</header>'+
     '<div class="home-stats">'+
-      '<div class="mini-stat"><b>'+QS.length+'</b><span>题库总题数</span></div>'+
-      '<div class="mini-stat"><b>'+DONE.size+'</b><span>已做 / '+QS.length+'</span></div>'+
+      '<button class="mini-stat link" id="go-bank"><b>'+QS.length+'</b><span>题库汇总 ›</span></button>'+
+      '<button class="mini-stat link" id="go-done"><b>'+DONE.size+'</b><span>已做回顾 ›</span></button>'+
       '<button class="mini-stat link" id="go-wb"><b>'+WB.size+'</b><span>错题本 ›</span></button>'+
     '</div>'+
     '<section class="card">'+
@@ -555,6 +569,8 @@ function renderHome(app){
 
   $('#theme-btn').onclick=toggleTheme;
   $('#go-wb').onclick=function(){ S.wbFrom='home'; S.screen='wrongbook'; render(); window.scrollTo(0,0); };
+  $('#go-bank').onclick=function(){ openBank('all'); };
+  $('#go-done').onclick=function(){ openBank('done'); };
   $$('[data-scope]',app).forEach(function(b){
     b.onclick=function(){ var wb=b.dataset.scope==='wb'; if(wb && !WB.size) return; S.cfg.wrongOnly=wb; render(); };
   });
@@ -704,6 +720,7 @@ function memAssess(ok){
 function finishMemory(){
   var s=S.ses; if(!s) return;
   s.end=Date.now();
+  S.mresTab='all';
   S.screen='mresult';
   render(); window.scrollTo(0,0);
 }
@@ -814,13 +831,23 @@ function renderMResult(app){
   var ngItems=s.items.filter(function(x){ return x.mastered!==true; });
   var ngN=ngItems.length;
   var untouched=s.items.filter(function(x){ return x.mastered===null; }).length;
-  var rate=total ? Math.round(okN/total*100) : 0;
+  var assessed=okN+s.items.filter(function(x){ return x.mastered===false; }).length;
+  var rate=assessed ? Math.round(okN/assessed*100) : 0;
   var grade = rate>=85 ? {cls:'good', ic:'✓', t:'记忆牢固，继续保持'}
             : rate>=60 ? {cls:'warn', ic:'!', t:'基本记住，巩固待巩固题目'}
             : {cls:'bad', ic:'✕', t:'还需多背几遍'};
   var remaining=scopePool().filter(function(q){ return !DONE.has(q.id); }).length;
   var time=fmtTime(s.end-s.start);
   var scopeTxt = S.cfg.wrongOnly ? '错题本' : '所选章节';
+  var tab=S.mresTab||'all';
+  var tabItems = tab==='ok' ? s.items.filter(function(x){ return x.mastered===true; })
+               : tab==='ng' ? ngItems : s.items;
+  var cardsHtml = tabItems.length
+    ? tabItems.map(function(x){
+        var ex = x.mastered===true ? '<span class="tag tag-ok">✓ 已记住</span>' : x.mastered===false ? '<span class="tag tag-bad">✕ 没记住</span>' : '<span class="tag">未评定</span>';
+        return reviewCard({q:x.q, opts:x.q.opts.slice(), ans:x.q.ans, chosen:undefined, flagged:false}, null, ex);
+      }).join('')
+    : emptyHtml(tab==='ok' ? '本轮还没有记住的题目' : '没有符合条件的题目', '');
   app.innerHTML =
   '<div class="topbar"><div class="tb-in">'+
     '<div class="tb-left"><button class="icon-btn" id="btn-home" title="回到首页" aria-label="回到首页">←</button>'+
@@ -837,6 +864,7 @@ function renderMResult(app){
           (remaining>0
             ? '<button class="btn primary" id="btn-continue">继续背诵 · 剩余 '+remaining+' 题</button>'
             : '<button class="btn" disabled>'+scopeTxt+'已全部做完</button>')+
+          '<button class="btn ghost" id="btn-done-review">已做回顾（'+DONE.size+'）</button>'+
           '<button class="btn ghost" id="btn-again">回首页</button>'+
         '</div>'+
       '</div>'+
@@ -847,9 +875,14 @@ function renderMResult(app){
       '<div class="stat"><div class="stat-v">'+remaining+'</div><div class="stat-l"><i style="background:var(--text-3)"></i>'+scopeTxt+'剩余未做</div></div>'+
       '<div class="stat"><div class="stat-v">'+DONE.size+'</div><div class="stat-l"><i style="background:var(--accent)"></i>累计已做 / '+QS.length+'</div></div>'+
     '</div>'+
-    (ngN
-      ? '<h2 class="sec-title">待巩固（'+ngN+' 张）</h2>'+ngItems.map(function(it){ return reviewCard({q:it.q, opts:it.q.opts.slice(), ans:it.q.ans, chosen:undefined, flagged:false}, null); }).join('')
-      : '<div class="card" style="margin-top:12px">'+emptyHtml('本轮全部记住', remaining>0 ? '接着背下一批吧，剩余的题会自动按题号顺序继续。' : scopeTxt+'的题目已全部做完，可以在首页重置记录后重背。')+'</div>')+
+    '<h2 class="sec-title">本轮回顾（'+total+' 张）</h2>'+
+    '<div class="filters" style="margin:0 0 12px">'+
+      '<button class="seg '+(tab==='all'?'on':'')+'" data-mtab="all">全部 '+total+'</button>'+
+      '<button class="seg '+(tab==='ok'?'on':'')+'" data-mtab="ok">✓ 已记住 '+okN+'</button>'+
+      '<button class="seg '+(tab==='ng'?'on':'')+'" data-mtab="ng">✕ 待巩固 '+ngN+'</button>'+
+    '</div>'+
+    (ngN===0 && tab==='all' ? '<div class="card" style="margin-bottom:12px">'+emptyHtml('本轮全部记住', remaining>0 ? '接着背下一批吧，剩余的题会自动按题号顺序继续。' : scopeTxt+'的题目已全部做完，可以在首页重置记录后重背。')+'</div>' : '')+
+    cardsHtml+
   '</div>';
 
   $('#btn-home').onclick=function(){ S.screen='home'; render(); window.scrollTo(0,0); };
@@ -857,6 +890,9 @@ function renderMResult(app){
   $('#btn-again').onclick=function(){ S.screen='home'; render(); window.scrollTo(0,0); };
   var bc=$('#btn-continue');
   if(bc) bc.onclick=function(){ startMemorySession(); };
+  var bdr=$('#btn-done-review');
+  if(bdr) bdr.onclick=function(){ openBank('done'); };
+  $$('[data-mtab]',app).forEach(function(b){ b.onclick=function(){ S.mresTab=b.dataset.mtab; render(); }; });
 }
 
 /* ---------- exam ---------- */
@@ -1013,7 +1049,7 @@ function renderResult(app){
 }
 
 /* ---------- review ---------- */
-function reviewCard(it, idxLabel){
+function reviewCard(it, idxLabel, extras){
   var verdict='';
   if(it.chosen!==undefined){
     verdict = it.chosen===null ? '<span class="rv-verdict skip">未作答</span>'
@@ -1028,7 +1064,7 @@ function reviewCard(it, idxLabel){
   }).join('');
   return '<article class="rv-card">'+
     '<div class="rv-head">'+(idxLabel?'<span class="q-no">'+idxLabel+'</span>':'')+'<span class="tag">原题 '+it.q.id+'</span><span class="tag">'+esc(CHAPTERS[it.q.ch])+'</span>'+
-      (it.flagged?'<span class="tag">⚑ 已标记</span>':'')+verdict+'</div>'+
+      (it.flagged?'<span class="tag">⚑ 已标记</span>':'')+(extras||'')+verdict+'</div>'+
     '<p class="rv-stem">'+esc(it.q.stem)+'</p>'+
     '<ul class="rv-opts">'+opts+'</ul>'+
     '<div class="exp"><div class="exp-head"><span class="ans-pill">✓ 答案 '+L[it.ans]+'</span><span class="exp-label">解析</span></div><p>'+esc(it.q.exp)+'</p></div>'+
@@ -1099,6 +1135,103 @@ function renderWrongbook(app){
   };
 }
 
+/* ---------- question bank browser ---------- */
+function openBank(scope){
+  var from = (S.screen==='bank') ? S.bankFrom : S.screen;
+  S.bankFrom = from || 'home';
+  S.bank = { scope:scope, ch:-1, status:'all', q:'', page:1 };
+  S.screen='bank';
+  render(); window.scrollTo(0,0);
+}
+function bankFilter(){
+  var b=S.bank, q=b.q.trim().toLowerCase();
+  return QS.filter(function(x){
+    if(b.scope==='done' && !DONE.has(x.id)) return false;
+    if(b.ch>=0 && x.ch!==b.ch) return false;
+    if(b.status==='done' && !DONE.has(x.id)) return false;
+    if(b.status==='undone' && DONE.has(x.id)) return false;
+    if(b.status==='wrong' && !WB.has(x.id)) return false;
+    if(b.status==='clear' && (!DONE.has(x.id) || WB.has(x.id))) return false;
+    if(q){
+      var hay=(x.id+' '+String(+x.id)+' '+x.stem+' '+x.opts.join(' ')+' '+x.exp+' '+CHAPTERS[x.ch]).toLowerCase();
+      if(hay.indexOf(q)<0) return false;
+    }
+    return true;
+  });
+}
+function bankCard(x){
+  var extras=(DONE.has(x.id) ? '<span class="tag tag-ok">✓ 已做</span>' : '')+(WB.has(x.id) ? '<span class="tag tag-bad">✕ 错题</span>' : '');
+  return reviewCard({q:x, opts:x.opts.slice(), ans:x.ans, chosen:undefined, flagged:false}, null, extras);
+}
+function renderBank(app){
+  var b=S.bank || (S.bank={scope:'all', ch:-1, status:'all', q:'', page:1});
+  var isAll=(b.scope==='all');
+  var chCounts={};
+  QS.forEach(function(x){ if(isAll || DONE.has(x.id)) chCounts[x.ch]=(chCounts[x.ch]||0)+1; });
+  var chOpts='<option value="-1">全部章节</option>'+CHAPTERS.map(function(name,i){
+    return '<option value="'+i+'" '+(b.ch===i?'selected':'')+'>'+esc(name)+'（'+(chCounts[i]||0)+'）</option>';
+  }).join('');
+  var statusOpts = isAll
+    ? [['all','全部状态'],['undone','未做'],['done','已做'],['wrong','错题'],['clear','已做 · 已掌握']]
+    : [['all','全部已做'],['clear','已掌握（不在错题本）'],['wrong','仍在错题本']];
+  if(!statusOpts.some(function(o){ return o[0]===b.status; })) b.status='all';
+  var statusSel=statusOpts.map(function(o){ return '<option value="'+o[0]+'" '+(b.status===o[0]?'selected':'')+'>'+o[1]+'</option>'; }).join('');
+  app.innerHTML =
+  '<div class="topbar"><div class="tb-in">'+
+    '<div class="tb-left"><button class="icon-btn" id="btn-back" title="返回" aria-label="返回">←</button>'+
+    '<div class="tb-title">'+(isAll?'题库汇总':'已做回顾')+'<span class="tb-sub">'+(isAll ? '全部 '+QS.length+' 题 · 含答案与解析' : '已做 '+DONE.size+' / '+QS.length+' 题 · 含答案与解析')+'</span></div></div>'+
+    '<div class="tb-right"><button class="icon-btn" id="theme-btn" title="切换浅色 / 深色" aria-label="切换主题">'+themeIcon()+'</button></div>'+
+  '</div></div>'+
+  '<div class="wrap">'+
+    '<div class="filters">'+
+      '<button class="seg '+(isAll?'on':'')+'" data-btab="all">全部题库 '+QS.length+'</button>'+
+      '<button class="seg '+(b.scope==='done'?'on':'')+'" data-btab="done">已做回顾 '+DONE.size+'</button>'+
+      '<button class="seg" data-btab="wrong">错题本 '+WB.size+'</button>'+
+    '</div>'+
+    '<div class="card bank-filter">'+
+      '<div class="filters-row">'+
+        '<label class="field">章节 <select class="ctl" id="bk-ch" aria-label="章节筛选">'+chOpts+'</select></label>'+
+        '<label class="field">状态 <select class="ctl" id="bk-status" aria-label="状态筛选">'+statusSel+'</select></label>'+
+        '<div class="search-wrap"><input class="ctl" id="bk-q" type="search" placeholder="搜索题目 / 选项 / 解析关键词，或输入题号" value="'+esc(b.q)+'" aria-label="搜索题目"></div>'+
+      '</div>'+
+      '<div class="bank-count" id="bk-count"></div>'+
+    '</div>'+
+    '<div id="bk-list"></div>'+
+  '</div>';
+
+  $('#btn-back').onclick=function(){ var to=S.bankFrom||'home'; S.screen=to; render(); window.scrollTo(0,0); };
+  $('#theme-btn').onclick=toggleTheme;
+  $$('[data-btab]',app).forEach(function(btn){
+    btn.onclick=function(){
+      var t=btn.dataset.btab;
+      if(t==='wrong'){ S.wbFrom='bank'; S.screen='wrongbook'; render(); window.scrollTo(0,0); return; }
+      openBank(t);
+    };
+  });
+  $('#bk-ch').onchange=function(){ b.ch=+this.value; b.page=1; renderBankList(); };
+  $('#bk-status').onchange=function(){ b.status=this.value; b.page=1; renderBankList(); };
+  $('#bk-q').oninput=function(){ b.q=this.value; b.page=1; renderBankList(); };
+  renderBankList();
+}
+function renderBankList(){
+  var b=S.bank, list=bankFilter(), per=20;
+  var pages=Math.max(1, Math.ceil(list.length/per));
+  if(b.page>pages) b.page=pages;
+  if(b.page<1) b.page=1;
+  var slice=list.slice((b.page-1)*per, b.page*per);
+  var cnt=$('#bk-count'), box=$('#bk-list');
+  if(!cnt || !box) return;
+  cnt.innerHTML='共 <b>'+list.length+'</b> 题'+(list.length ? ' · 第 <b>'+b.page+'</b> / '+pages+' 页' : '');
+  box.innerHTML = slice.length
+    ? slice.map(bankCard).join('')+
+      (pages>1 ? '<div class="pager"><button class="btn ghost sm" id="bk-prev" '+(b.page<=1?'disabled':'')+'>← 上一页</button><span>第 '+b.page+' / '+pages+' 页</span><button class="btn ghost sm" id="bk-next" '+(b.page>=pages?'disabled':'')+'>下一页 →</button></div>' : '')
+    : emptyHtml('没有符合条件的题目', '换个章节、状态或关键词试试');
+  var pv=$('#bk-prev');
+  if(pv) pv.onclick=function(){ b.page--; renderBankList(); window.scrollTo(0,0); };
+  var nx=$('#bk-next');
+  if(nx) nx.onclick=function(){ b.page++; renderBankList(); window.scrollTo(0,0); };
+}
+
 /* ---------- render + global events ---------- */
 function render(){
   var app=$('#app');
@@ -1109,6 +1242,7 @@ function render(){
   else if(S.screen==='result') renderResult(app);
   else if(S.screen==='review') renderReview(app);
   else if(S.screen==='wrongbook') renderWrongbook(app);
+  else if(S.screen==='bank') renderBank(app);
 }
 
 document.addEventListener('keydown', function(e){
