@@ -198,6 +198,8 @@ h1,h2,h3,p,ul,li{margin:0;padding:0}
 .tag-bad{color:var(--bad-text);background:var(--bad-soft);border-color:var(--bad);font-weight:700}
 .tb-chip{font-variant-numeric:tabular-nums;font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:8px;background:var(--surface);border:1px solid var(--border);color:var(--text-2);white-space:nowrap}
 .mem-assess{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:18px}
+.mem-start-row{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap;margin-top:12px}
+.mem-locked-note{margin-top:16px;background:var(--bad-soft);border:1px solid var(--bad);border-radius:10px;padding:10px 14px;font-size:13.5px;color:var(--bad-text);line-height:1.7}
 .mem-assess .btn{padding:13px 12px;font-size:15.5px;font-weight:700;border-radius:12px}
 .assess-bad{border-color:var(--bad);color:var(--bad-text);background:var(--bad-soft)}
 .assess-bad:hover{border-color:var(--bad);filter:brightness(.97)}
@@ -416,7 +418,7 @@ function toggleTheme(){
 
 var S = {
   screen:'home',
-  cfg:{ sel:new Set(CHAPTERS.map(function(_,i){ return i; })), count:20, mode:'exam', shuffleQ:true, shuffleOpt:true, wrongOnly:false },
+  cfg:{ sel:new Set(CHAPTERS.map(function(_,i){ return i; })), count:20, mode:'exam', shuffleQ:true, shuffleOpt:true, wrongOnly:false, memStart:1 },
   ses:null,
   reviewFilter:'all',
   palOpen:false,
@@ -484,19 +486,62 @@ function modal(o){
 }
 
 /* ---------- home ---------- */
+function pad4(n){ n=String(n); while(n.length<4) n='0'+n; return n; }
+function memStartId(){
+  var v=parseInt(S.cfg.memStart,10);
+  if(!isFinite(v) || v<1) v=1;
+  if(v>1500) v=1500;
+  return v;
+}
+function memRangePool(){
+  var st=memStartId();
+  return scopePool().filter(function(q){ return +q.id>=st; });
+}
+function memPlan(){
+  var st=memStartId(), all=scopePool().filter(function(q){ return +q.id>=st; });
+  var undone=0;
+  all.forEach(function(q){ if(!DONE.has(q.id)) undone++; });
+  return { startId:st, total:all.length, done:all.length-undone, undone:undone };
+}
+function memNoteText(m, scopeN, n){
+  if(scopeN===0) return '请先在上方选择至少一个章节';
+  if(m.undone>0) return '自第 '+pad4(m.startId)+' 题起剩余未做 '+m.undone+' 题 · 本次 '+n+' 题 · 自评「记住了」的题记为已做，下次不再出现；「没记住」或自测选错的下轮仍会出现';
+  if(m.total===0) return '所选章节在 '+pad4(m.startId)+' 题之后没有题目，请调整起始题号或章节';
+  return '所选范围（自第 '+pad4(m.startId)+' 题起）的题目已全部做过，可点上方的「重置记录」后重背，或调整起始题号';
+}
+function refreshMemHome(){
+  var cfg=S.cfg, m=memPlan(), scopeN=poolSize();
+  var n=cfg.count==='all' ? m.undone : Math.min(cfg.count, m.undone);
+  var t=$('#mp-text'); if(t) t.innerHTML='自第 <b>'+pad4(m.startId)+'</b> 题起 · 共 '+m.total+' 题 · 已做 '+m.done+' · 剩余 <b>'+m.undone+'</b> 题未做';
+  var h=$('#hint-pool'); if(h) h.innerHTML='未做 <b>'+m.undone+'</b> 题';
+  var hn=$('#hint-n'); if(hn) hn.innerHTML='本次共 <b>'+n+'</b> 题';
+  var pn=$('#mem-plan-note');
+  if(pn){
+    if(m.undone>0 && n<m.undone){ pn.style.display='block'; pn.textContent='按题号顺序从剩余未做题目中依次取前 '+n+' 题，背完下次接着往后的题继续。'; }
+    else pn.style.display='none';
+  }
+  var b=$('#btn-start'); if(b){ b.disabled=(m.undone===0); b.textContent='开始背诵'+(n?' · 共 '+n+' 题':''); }
+  var k=$('#kbd-note-mem'); if(k) k.textContent=memNoteText(m, scopeN, n);
+  var chips=$$('.chips [data-ch]');
+  if(chips.length){
+    var st=m.startId, cnt={};
+    scopePool().forEach(function(q){ if(+q.id>=st && !DONE.has(q.id)) cnt[q.ch]=(cnt[q.ch]||0)+1; });
+    chips.forEach(function(c){ var el=c.querySelector('.cnt'); if(el) el.textContent=(cnt[+c.dataset.ch]||0); });
+  }
+}
 function renderHome(app){
   var cfg=S.cfg, mem=(cfg.mode==='memory');
   var pool=poolSize();
   var scopeList=scopePool();
-  var doneInScope=0;
-  scopeList.forEach(function(q){ if(DONE.has(q.id)) doneInScope++; });
-  var undone=pool-doneInScope;
+  var mp = mem ? memPlan() : null;
+  var doneInScope = mem ? mp.done : 0;
+  var undone = mem ? mp.undone : 0;
   var avail = mem ? undone : pool;
   var n = cfg.count==='all' ? avail : Math.min(cfg.count, avail);
   var rng=CH_RANGE;
-  var chDone={};
-  if(mem){ QS.forEach(function(q){ if(DONE.has(q.id)) chDone[q.ch]=(chDone[q.ch]||0)+1; }); }
-  function chipCnt(i){ return mem ? (CH_COUNT[i]-(chDone[i]||0)) : CH_COUNT[i]; }
+  var chCnt={};
+  if(mem){ var stId=mp.startId; scopeList.forEach(function(q){ if(+q.id>=stId && !DONE.has(q.id)) chCnt[q.ch]=(chCnt[q.ch]||0)+1; }); }
+  function chipCnt(i){ return mem ? (chCnt[i]||0) : CH_COUNT[i]; }
   var startDisabled = mem ? (undone===0) : (pool===0);
   var startLabel = mem ? '开始背诵' : (cfg.mode==='exam' ? '开始考试' : '开始练习');
   var themeBtn='<button class="icon-btn" id="theme-btn" title="切换浅色 / 深色" aria-label="切换主题">'+themeIcon()+'</button>';
@@ -514,7 +559,7 @@ function renderHome(app){
       '<button class="mini-stat link" id="go-wb"><b>'+WB.size+'</b><span>错题本 ›</span></button>'+
     '</div>'+
     '<section class="card">'+
-      '<div class="card-head"><h2><span class="step">1</span>选择范围</h2><span class="hint">'+(mem ? '未做 <b>'+undone+'</b> 题' : '已选 <b>'+pool+'</b> 题')+'</span></div>'+
+      '<div class="card-head"><h2><span class="step">1</span>选择范围</h2><span class="hint" id="hint-pool">'+(mem ? '未做 <b>'+undone+'</b> 题' : '已选 <b>'+pool+'</b> 题')+'</span></div>'+
       '<div class="segs" style="margin-bottom:12px">'+
         '<button class="seg '+(cfg.wrongOnly?'':'on')+'" data-scope="ch">按章节</button>'+
         '<button class="seg '+(cfg.wrongOnly?'on':'')+'" data-scope="wb" '+(WB.size?'':'disabled')+'>错题本（'+WB.size+'）</button>'+
@@ -528,16 +573,18 @@ function renderHome(app){
         '<span class="note">'+(cfg.wrongOnly ? '当前范围为错题本：做错的题自动收录，答对后自动移出。' : (mem ? '章节右侧数字为未做题数；只出没做过的题。' : '可多选章节；按题号顺序覆盖 0001–1500。'))+'</span></div>'+
     '</section>'+
     '<section class="card">'+
-      '<div class="card-head"><h2><span class="step">2</span>题量</h2><span class="hint">本次共 <b>'+n+'</b> 题</span></div>'+
+      '<div class="card-head"><h2><span class="step">2</span>题量</h2><span class="hint" id="hint-n">本次共 <b>'+n+'</b> 题</span></div>'+
       '<div class="segs">'+
         [10,20,30,50,100,'all'].map(function(v){
           return '<button class="seg '+(cfg.count===v?'on':'')+'" data-count="'+v+'">'+(v==='all'?'全部':v+' 题')+'</button>';
         }).join('')+
       '</div>'+
       (mem
-        ? '<div class="mem-progress"><div class="mp-text">所选范围已做 <b>'+doneInScope+'</b> / '+pool+' 题，剩余 <b>'+undone+'</b> 题未做</div>'+
+        ? '<div class="mem-progress"><div class="mp-text" id="mp-text">自第 <b>'+pad4(mp.startId)+'</b> 题起 · 共 '+mp.total+' 题 · 已做 '+mp.done+' · 剩余 <b>'+mp.undone+'</b> 题未做</div>'+
           '<div class="mp-actions">'+(cfg.wrongOnly?'':'<button class="link-btn" id="reset-sel">重置所选章节记录</button><span>·</span>')+'<button class="link-btn" id="reset-all">重置全部记录</button></div></div>'+
-          (undone>0 && n<undone ? '<p class="note" style="margin-top:10px">按题号顺序从剩余未做题目中依次取前 '+n+' 题，背完下次接着往后的题继续。</p>' : '')
+          '<div class="mem-start-row"><label class="field">从第 <input class="ctl" id="mem-start" type="number" inputmode="numeric" min="1" max="1500" step="1" value="'+mp.startId+'" style="width:96px" aria-label="起始题号"> 题开始背诵</label>'+
+          '<span class="note">填 1 = 从最早的未做题开始；填 607 则从 0607 题起往后背（只取尚未做过的题）</span></div>'+
+          '<p class="note" id="mem-plan-note" style="margin-top:10px;display:'+(undone>0 && n<undone?'block':'none')+'">按题号顺序从剩余未做题目中依次取前 '+n+' 题，背完下次接着往后的题继续。</p>'
         : (pool>0 && n<pool ? '<p class="note" style="margin-top:10px">从所选的 '+pool+' 题中抽取 '+n+' 题'+(cfg.shuffleQ?'（随机顺序）':'')+'。</p>' : ''))+
     '</section>'+
     '<section class="card">'+
@@ -548,7 +595,7 @@ function renderHome(app){
         '<button class="mode '+(cfg.mode==='practice'?'on':'')+'" data-mode="practice"><div class="m-title"><span class="m-radio"></span>练习模式</div>'+
         '<div class="m-desc">每选一个答案立即判定对错，并显示正确答案与解析，适合边做边记。</div></button>'+
         '<button class="mode '+(cfg.mode==='memory'?'on':'')+'" data-mode="memory"><div class="m-title"><span class="m-radio"></span>记忆练习<span class="m-tag">背诵</span></div>'+
-        '<div class="m-desc">只出没做过的题：先回想，再翻看答案与解析，自评「记住了 / 没记住」；记住的才算做过，下次接着没背的继续。</div></button>'+
+        '<div class="m-desc">只出没做过的题：先回想，再翻看答案与解析，自评「记住了 / 没记住」；自测选错会直接加入错题本。记住的才算做过，下次接着没背的继续。</div></button>'+
       '</div>'+
     '</section>'+
     '<section class="card">'+
@@ -562,8 +609,7 @@ function renderHome(app){
     '</section>'+
     '<button class="btn primary big" id="btn-start" '+(startDisabled?'disabled':'')+'>'+startLabel+(n?' · 共 '+n+' 题':'')+'</button>'+
     '<p class="kbd-note">'+(mem
-      ? (undone>0 ? '剩余未做 '+undone+' 题 · 本次 '+n+' 题 · 自评「记住了」的题记为已做，下次不再出现；「没记住」的下轮仍会出现'
-                  : (pool===0 ? '请先在上方选择至少一个章节' : '所选范围的题目已全部做过，可点上方的「重置记录」后重背，或切换章节'))
+      ? '<span id="kbd-note-mem">'+memNoteText(mp, pool, n)+'</span>'
       : '键盘：<kbd>A</kbd>–<kbd>E</kbd> 选择 · <kbd>←</kbd><kbd>→</kbd> 切题 · <kbd>F</kbd> 标记 · <kbd>Enter</kbd> 下一题<br>错题会自动收入错题本，记录保存在本机浏览器')+'</p>'+
   '</div>';
 
@@ -598,6 +644,14 @@ function renderHome(app){
     modal({ title:'重置全部记录？', body:'将清除全部 <b>'+DONE.size+'</b> 道题的「已做」记录，所有题目会重新出现在记忆练习中（不影响错题本）。', okText:'重置', cancelText:'取消', danger:true,
       onOk:function(){ DONE.clear(); saveDONE(); render(); toast('已重置全部已做记录'); } });
   };
+  var msi=$('#mem-start');
+  if(msi){
+    msi.oninput=function(){
+      var v=parseInt(this.value,10); S.cfg.memStart=isFinite(v)? v : 1;
+      refreshMemHome();
+    };
+    msi.onchange=function(){ var v=parseInt(this.value,10); S.cfg.memStart=isFinite(v)? v : 1; this.value=memStartId(); refreshMemHome(); };
+  }
   $('#btn-start').onclick = mem ? startMemorySession : startSession;
 }
 
@@ -678,8 +732,8 @@ function finishSession(){
 
 /* ---------- memory (recite) mode ---------- */
 function startMemorySession(){
-  var pool = scopePool().filter(function(q){ return !DONE.has(q.id); });
-  if(!pool.length){ toast('所选范围已全部做过，可重置记录后重背'); return; }
+  var pool = memRangePool().filter(function(q){ return !DONE.has(q.id); });
+  if(!pool.length){ toast('该起始题号之后没有未做的题，可调整起始题号或重置记录'); return; }
   pool.sort(function(a,b){ return a.id<b.id ? -1 : a.id>b.id ? 1 : 0; });
   var n = S.cfg.count==='all' ? pool.length : Math.min(S.cfg.count, pool.length);
   beginMemory(pool.slice(0, n));
@@ -689,7 +743,7 @@ function beginMemory(qs){
     var order=[0,1,2,3,4];
     if(S.cfg.shuffleOpt && !q.ns) shuffle(order);
     var opts=order.map(function(i){ return q.opts[i]; });
-    return { q:q, opts:opts, ans:order.indexOf(q.ans), choice:null, revealed:false, mastered:null };
+    return { q:q, opts:opts, ans:order.indexOf(q.ans), choice:null, revealed:false, mastered:null, guessedWrong:false };
   });
   S.ses = { items:items, cur:0, start:Date.now(), end:null, mode:'memory', timer:null };
   S.palOpen=false; S.screen='memory';
@@ -700,22 +754,36 @@ function memGo(i){
   if(i<0 || i>=s.items.length) return;
   s.cur=i; render(); window.scrollTo(0,0);
 }
+function memGuessWrong(it){ return !!(it.revealed && it.choice!==null && it.choice!==it.ans); }
 function memReveal(choice){
   var s=S.ses; if(!s || s.mode!=='memory') return;
   var it=s.items[s.cur];
   if(it.revealed) return;
-  if(choice!==undefined && choice!==null) it.choice=choice;
+  if(choice!==undefined && choice!==null){
+    it.choice=choice;
+    if(choice!==it.ans){
+      // 自测选错：直接记为未掌握并收入错题本，不允许再评为「记住了」
+      it.mastered=false; it.guessedWrong=true;
+      DONE.delete(it.q.id); WB.add(it.q.id);
+      saveDONE(); saveWB();
+    }
+  }
   it.revealed=true; render();
+}
+function memNext(){
+  var s=S.ses; if(!s) return;
+  if(s.cur < s.items.length-1){ s.cur++; render(); window.scrollTo(0,0); }
+  else finishMemory();
 }
 function memAssess(ok){
   var s=S.ses; if(!s || s.mode!=='memory') return;
   var it=s.items[s.cur];
   if(!it.revealed) return;
+  if(memGuessWrong(it)){ memNext(); return; }
   it.mastered=ok;
   if(ok) DONE.add(it.q.id); else DONE.delete(it.q.id);
   saveDONE();
-  if(s.cur < s.items.length-1){ s.cur++; render(); window.scrollTo(0,0); }
-  else finishMemory();
+  memNext();
 }
 function finishMemory(){
   var s=S.ses; if(!s) return;
@@ -730,6 +798,7 @@ function renderMemory(app){
   var it=s.items[s.cur], n=s.items.length;
   var masteredN=s.items.filter(function(x){ return x.mastered===true; }).length;
   var revealed=it.revealed;
+  var lockedWrong = revealed && it.choice!==null && it.choice!==it.ans;
   var optsHtml=it.opts.map(function(txt,i){
     var cls='opt', mark='';
     if(!revealed){ cls+=' live'; }
@@ -756,6 +825,14 @@ function renderMemory(app){
         '<span class="q-kbd"><kbd>空格</kbd> / <kbd>Enter</kbd> 显示答案 · 也可直接点选项自测</span>'+
         '<button class="btn primary" id="mem-show">显示答案</button>'+
       '</div>';
+  } else if(lockedWrong){
+    actionHtml =
+      '<div class="mem-locked-note"><b>✕ 选错了</b>，已自动加入错题本，之后可在「错题本」里复习；本题不会记为已做，下轮还会出现。</div>'+
+      '<div class="q-nav">'+
+        '<button class="btn ghost" id="mem-prev" '+(s.cur===0?'disabled':'')+'>← 上一张</button>'+
+        '<span class="q-kbd"><kbd>Enter</kbd> / <kbd>空格</kbd> 下一张 · <kbd>←</kbd> 上一张</span>'+
+        '<button class="btn primary" id="mem-next">'+(s.cur<n-1 ? '下一张 →' : '查看本轮小结')+'</button>'+
+      '</div>';
   } else {
     actionHtml =
       '<div class="mem-assess">'+
@@ -768,7 +845,8 @@ function renderMemory(app){
         (s.cur<n-1 && it.mastered!==null ? '<button class="btn ghost" id="mem-next">下一张 →</button>' : '<span></span>')+
       '</div>';
   }
-  var stateTag = it.mastered===true ? '<span class="tag tag-ok">✓ 已记住</span>' : it.mastered===false ? '<span class="tag tag-bad">待巩固</span>' : '';
+  var stateTag = lockedWrong ? '<span class="tag tag-bad">✕ 已加入错题本</span>'
+    : it.mastered===true ? '<span class="tag tag-ok">✓ 已记住</span>' : it.mastered===false ? '<span class="tag tag-bad">待巩固</span>' : '';
   app.innerHTML =
   '<div class="topbar">'+
     '<div class="tb-in">'+
@@ -786,7 +864,7 @@ function renderMemory(app){
         '<p class="q-stem">'+esc(it.q.stem)+'</p>'+
         '<div class="opts" id="opts">'+optsHtml+'</div>'+
         expHtml+
-        (!revealed ? '<p class="q-tip">先在心里回想答案再翻看；也可以直接点一个选项自测对错。核对后自评「记住了 / 没记住」。</p>' : '')+
+        (!revealed ? '<p class="q-tip">先在心里回想答案再翻看；也可以直接点一个选项自测——选错了会自动加入错题本、不算已做。没点选项时，核对后自评「记住了 / 没记住」。</p>' : '')+
         actionHtml+
       '</main>'+
       '<aside class="side">'+
@@ -809,7 +887,7 @@ function renderMemory(app){
     b.onclick=function(){ if(!revealed) memReveal(+b.dataset.opt); };
   });
   $('#mem-prev').onclick=function(){ memGo(s.cur-1); };
-  var mn=$('#mem-next'); if(mn) mn.onclick=function(){ memGo(s.cur+1); };
+  var mn=$('#mem-next'); if(mn) mn.onclick=function(){ memNext(); };
   var ms=$('#mem-show'); if(ms) ms.onclick=function(){ memReveal(null); };
   var mg=$('#mem-got'); if(mg) mg.onclick=function(){ memAssess(true); };
   var mf=$('#mem-forgot'); if(mf) mf.onclick=function(){ memAssess(false); };
@@ -836,7 +914,7 @@ function renderMResult(app){
   var grade = rate>=85 ? {cls:'good', ic:'✓', t:'记忆牢固，继续保持'}
             : rate>=60 ? {cls:'warn', ic:'!', t:'基本记住，巩固待巩固题目'}
             : {cls:'bad', ic:'✕', t:'还需多背几遍'};
-  var remaining=scopePool().filter(function(q){ return !DONE.has(q.id); }).length;
+  var remaining=memRangePool().filter(function(q){ return !DONE.has(q.id); }).length;
   var time=fmtTime(s.end-s.start);
   var scopeTxt = S.cfg.wrongOnly ? '错题本' : '所选章节';
   var tab=S.mresTab||'all';
@@ -844,7 +922,7 @@ function renderMResult(app){
                : tab==='ng' ? ngItems : s.items;
   var cardsHtml = tabItems.length
     ? tabItems.map(function(x){
-        var ex = x.mastered===true ? '<span class="tag tag-ok">✓ 已记住</span>' : x.mastered===false ? '<span class="tag tag-bad">✕ 没记住</span>' : '<span class="tag">未评定</span>';
+        var ex = x.mastered===true ? '<span class="tag tag-ok">✓ 已记住</span>' : x.mastered===false ? '<span class="tag tag-bad">'+(x.guessedWrong?'✕ 选错 · 已入错题本':'✕ 没记住')+'</span>' : '<span class="tag">未评定</span>';
         return reviewCard({q:x.q, opts:x.q.opts.slice(), ans:x.q.ans, chosen:undefined, flagged:false}, null, ex);
       }).join('')
     : emptyHtml(tab==='ok' ? '本轮还没有记住的题目' : '没有符合条件的题目', '');
